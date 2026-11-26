@@ -1,0 +1,47 @@
+Incident 8: monkeypatch.delenv got a second argument that was not a default value
+Date: 2026-11-26 | Command (on my Mac, repo root): .venv/bin/python -m pytest -v
+
+The test at the time (tests/test_app.py, line 21):
+    monkeypatch.delenv("COMMIT_SHA", "unkown")
+
+Output (the failing test only; the long environment dump line is trimmed):
+
+tests/test_app.py::test_default_get_version FAILED                       [100%]
+
+___________________________ test_default_get_version ___________________________
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x10737e190>
+
+    def test_default_get_version(monkeypatch):
+>       monkeypatch.delenv("COMMIT_SHA", "unkown")
+
+tests/test_app.py:21:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+.venv/lib/python3.15/site-packages/_pytest/monkeypatch.py:361: in delenv
+    self.delitem(environ, name, raising=raising)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <_pytest.monkeypatch.MonkeyPatch object at 0x10737e190>
+dic = environ({... trimmed ...})
+name = 'COMMIT_SHA', raising = 'unkown'
+
+    def delitem(self, dic: Mapping[K, V], name: K, raising: bool = True) -> None:
+        """Delete ``name`` from dict.
+
+        Raises ``KeyError`` if it doesn't exist, unless ``raising`` is set to
+        False.
+        """
+        if name not in dic:
+            if raising:
+>               raise KeyError(name)
+E               KeyError: 'COMMIT_SHA'
+
+.venv/lib/python3.15/site-packages/_pytest/monkeypatch.py:327: KeyError
+
+short test summary: FAILED tests/test_app.py::test_default_get_version - KeyError: 'COMMIT_SHA'
+
+After the fix:
+    monkeypatch.delenv("COMMIT_SHA", raising=False)
+    assert response.get_json() == {"version": "unknown"}
+
+    tests/test_app.py::test_default_get_version PASSED

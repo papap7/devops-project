@@ -1,0 +1,38 @@
+Incident 7: pytest assert compared the variable's name, not its value
+Date: 2026-11-26 | Command (on my Mac, repo root): .venv/bin/python -m pytest -v
+
+The test at the time (tests/test_app.py, lines 16-18):
+    monkeypatch.setenv("COMMIT_SHA", "unkown")
+    response = client.get('/version')
+    assert response.get_json() == {"version": "COMMIT_SHA"}
+
+Output (the failing test only):
+
+tests/test_app.py::test_get_version FAILED                               [ 75%]
+
+_______________________________ test_get_version _______________________________
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x10737d810>
+
+    def test_get_version(monkeypatch):
+        monkeypatch.setenv("COMMIT_SHA", "unkown")
+        response = client.get('/version')
+>       assert response.get_json() == {"version": "COMMIT_SHA"}
+E       AssertionError: assert {'version': 'unkown'} == {'version': 'COMMIT_SHA'}
+E
+E         Differing items:
+E         {'version': 'unkown'} != {'version': 'COMMIT_SHA'}
+E
+E         Full diff: (-: missing in left side, +: extra in left side)
+E           {
+E         -     'version': 'COMMIT_SHA',
+E         +     'version': 'unkown',
+E           }
+
+tests/test_app.py:18: AssertionError
+
+After the fix (same test, new values):
+    monkeypatch.setenv("COMMIT_SHA", "random_number")
+    assert response.get_json() == {"version": "random_number"}
+
+    tests/test_app.py::test_get_version PASSED

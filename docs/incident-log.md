@@ -4,12 +4,48 @@ Every failure I hit, newest first. One entry per incident. The goal is to show h
 
 | # | Date | Phase | Title | Time lost |
 |---|------|-------|-------|-----------|
+| 8 | 2026-11-26 | 2 | pytest delenv got a second argument that was not a default value: KeyError | 15 min |
+| 7 | 2026-11-26 | 2 | pytest assert compared the variable's name, not its value | 10 min |
 | 6 | 2026-11-11 | 1 | Retyped EC2 firewall fix stopped first boot: CLOUD: parameter not set | 30 min |
 | 5 | 2026-11-06 | 2 | flask --app app could not find the Flask application | 15 min |
 | 4 | 2026-11-05 | 1 | Experiment: stopping docker.service did not stop Docker, the socket did | 30 min |
 | 3 | 2026-11-04 | 1 | Experiment: invalid cloud-init.yaml still booted, status said done | 35 min |
 | 2 | 2026-11-03 | 1 | Experiment: empty GATEWAY_IP stopped first boot, VM left without a firewall | 5 min |
 | 1 | 2026-10-28 | 1 | runcmd script aborted, Docker never installed | 30 min |
+
+---
+
+## #8: pytest delenv got a second argument that was not a default value: KeyError
+**Date:** 2026-11-26 | **Phase:** 2 | **Component:** pytest (`monkeypatch.delenv`) | **Time lost:** 15 min (estimate: reading the traceback into pytest's own code took longer than the fix)
+
+**Symptom:** `test_default_get_version` was reported as `FAILED` with `KeyError: 'COMMIT_SHA'`. The traceback pointed at my line `monkeypatch.delenv("COMMIT_SHA", "unkown")` (`tests/test_app.py:21`), not at an `assert`. The app was never called.
+
+**Diagnosis:** the traceback went into pytest's own `monkeypatch.py` (`delenv`, then `delitem`). In `delitem` the local variables were printed: `name = 'COMMIT_SHA'` and `raising = 'unkown'`. So the text I meant as a default value had landed in a parameter called `raising`. The `delitem` docstring says it raises `KeyError` if the name does not exist, unless `raising` is set to False. `COMMIT_SHA` does not exist in my shell (evidence section 4: `echo $COMMIT_SHA` printed nothing), so there was nothing to delete, and a non-empty string counts as true.
+
+**Root cause:** I read `delenv(name, "unkown")` as "remove it and use `unknown` as the fallback". The real signature is `delenv(name, raising=True)`: the second argument is a switch for whether a missing variable is an error. `delenv` only removes; the `"unknown"` fallback comes from `os.environ.get("COMMIT_SHA", "unknown")` in the app. This mistake depends on the environment: on a machine where `COMMIT_SHA` is set, the same line would have deleted it and the test would have passed.
+
+**Fix:** `monkeypatch.delenv("COMMIT_SHA", raising=False)`, so a missing variable is not an error, and the test asserts `{"version": "unknown"}`, which is the app's default (evidence section 3).
+
+**Prevention:** read the signature of a helper in the docs before passing a second argument, and name keyword arguments (`raising=False`) so the meaning is visible. A test that passes on one machine and fails on another depends on something outside the code; here, a variable in the shell. `delenv(..., raising=False)` makes the "variable is unset" test independent of the shell and of CI.
+
+**Evidence:** [`docs/evidence/incident-8.txt`](evidence/incident-8.txt) (the traceback with the variables and the fixed line).
+
+---
+
+## #7: pytest assert compared the variable's name, not its value
+**Date:** 2026-11-26 | **Phase:** 2 | **Component:** pytest (`assert`, `monkeypatch.setenv`) | **Time lost:** 10 min (estimate: the message was clear once I read actual vs expected)
+
+**Symptom:** `test_get_version` was reported as `FAILED`: `AssertionError: assert {'version': 'unkown'} == {'version': 'COMMIT_SHA'}`, at `tests/test_app.py:18`.
+
+**Diagnosis:** in pytest's `E` lines, the left side of `==` is what the app returned and the right side is what the test expected. The app returned `unkown`, the value I had set one line earlier with `setenv`, so the app was correct. The test expected the text `COMMIT_SHA`, which is the name of the variable, not its value. The `Full diff` section showed the same difference line by line.
+
+**Root cause:** I put the variable's name in the expected result where the value I set should have been. Two smaller problems made it harder to see: `unkown` is a typo of `unknown`, and `unknown` is the app's default, so a test that sets that value cannot show whether the value came from the environment or from the fallback.
+
+**Fix:** set a value that cannot be mistaken for the default (`random_number`) and assert the same value: `assert response.get_json() == {"version": "random_number"}`.
+
+**Prevention:** use the exact same value in `setenv` and in the `assert`, and pick a value different from the app's default. Read pytest failures from the bottom: the `E` lines show actual vs expected. A test should also be able to fail: I changed an expected value on purpose later and confirmed it turned red (evidence section 5).
+
+**Evidence:** [`docs/evidence/incident-7.txt`](evidence/incident-7.txt) (the failing output and the fixed lines).
 
 ---
 
@@ -49,7 +85,7 @@ Every failure I hit, newest first. One entry per incident. The goal is to show h
 
 **Fix:** pointed Flask at the file and named the variable, with the flag in place: `flask --app app/app:app run`. The server started and `/health` returned 200.
 
-**Prevention:** give `--app` an explicit `module:variable` so the folder and file cannot be confused, and check that the prompt shows `(.venv)` before running `flask`. The container will start gunicorn with a `module:variable` string too, so the same rule applies there. A folder and a file with the same name invite this mistake. Open decision: rename `app/app.py` so the folder and the file differ; I will decide when I write the Dockerfile, because gunicorn takes the same `module:variable` string.
+**Prevention:** give `--app` an explicit `module:variable` so the folder and file cannot be confused, and check that the prompt shows `(.venv)` before running `flask`. The container will start gunicorn with a `module:variable` string too, so the same rule applies there. A folder and a file with the same name invite this mistake. Decision (2026-11-26, commit `36803e9`): I renamed `app/app.py` to `app/main.py`, so the folder is `app` and the file is `main`, and each name means one thing. I decided before the Dockerfile because the pytest import needed a name (`from app.main import app`). The Flask CLI form is now `--app app/main:app`, and gunicorn will take `app.main:app`.
 
 **Evidence:** [`docs/evidence/incident-5.txt`](evidence/incident-5.txt) (the three error outputs and the working form).
 
