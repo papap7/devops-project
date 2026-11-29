@@ -1,0 +1,9 @@
+.venv/
+.git/
+tests/
+docs/
+.claude/
+app/__pycache__/
+.pytest_cache/
+terraform/
+cloud-init.yaml
