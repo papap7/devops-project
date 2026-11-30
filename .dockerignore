@@ -3,7 +3,7 @@
 tests/
 docs/
 .claude/
-app/__pycache__/
+**/__pycache__/
 .pytest_cache/
 terraform/
 cloud-init.yaml
