@@ -4,6 +4,8 @@ Every failure I hit, newest first. One entry per incident. The goal is to show h
 
 | # | Date | Phase | Title | Time lost |
 |---|------|-------|-------|-----------|
+| 10 | 2026-11-30 | 2 | Experiment: forced OOM showed exit 137 but OOMKilled false | not measured |
+| 9 | 2026-11-30 | 2 | Experiment: amd64 build on the arm64 devbox failed with exec format error | not measured |
 | 8 | 2026-11-26 | 2 | pytest delenv got a second argument that was not a default value: KeyError | 15 min |
 | 7 | 2026-11-26 | 2 | pytest assert compared the variable's name, not its value | 10 min |
 | 6 | 2026-11-11 | 1 | Retyped EC2 firewall fix stopped first boot: CLOUD: parameter not set | 30 min |
@@ -12,6 +14,44 @@ Every failure I hit, newest first. One entry per incident. The goal is to show h
 | 3 | 2026-11-04 | 1 | Experiment: invalid cloud-init.yaml still booted, status said done | 35 min |
 | 2 | 2026-11-03 | 1 | Experiment: empty GATEWAY_IP stopped first boot, VM left without a firewall | 5 min |
 | 1 | 2026-10-28 | 1 | runcmd script aborted, Docker never installed | 30 min |
+
+---
+
+## #10: Experiment: forced OOM showed exit 137 but OOMKilled false
+**Date:** 2026-11-30 | **Phase:** 2 | **Component:** Docker memory limit (`--memory`) | **Time lost:** not measured (deliberate experiment)
+
+**This was a deliberate experiment on `devbox`, not a surprise failure.** I ran a container with a 64 MB limit and made it allocate about 500 MB.
+
+**Symptom:** `docker run --name hog --memory 64m devops-project python -c "x = 'a' * 500000000"` returned to the prompt with no message and no traceback. `docker inspect` showed exit code `137`, but `OOMKilled` was `false`.
+
+**Diagnosis:** in order. (1) My first `docker inspect -f '{{.State.ExitCode}}' '{{.State.OOMKilled}}' hog` printed `137` and then `error: no such object: {{.State.OOMKilled}}`. `--format` takes one template string, so the second quoted string was treated as a container name. (2) With both fields in one string I got `137 false`. (3) `docker inspect --format '{{.HostConfig.Memory}}' hog` printed `67108864`, so the 64 MiB limit was applied. (4) `sudo dmesg | grep -i -E "oom|killed process"` showed `python invoked oom-killer`, `CONSTRAINT_MEMCG`, `oom_memcg=/system.slice/docker-807aac88....scope` and `Memory cgroup out of memory: Killed process 40462 (python)` with `total-vm:501508kB` and `anon-rss:65024kB`. (5) As a contrast, `docker kill sleeper` on an idle container also gave `137 false`, and a second `dmesg` after it printed the same five lines, with no new entry.
+
+**Root cause:** the program tried to build a string of about 500 MB with a limit of 64 MiB, and the kernel log shows a memory-cgroup OOM kill of a `python` process (`total-vm` about 490 MiB, `anon-rss` about 63.5 MiB, uid 1000). I did not compare the cgroup ID in that line with the ID of `hog`, but it is the only OOM kill in the log. Exit code 137 is 128 + 9, SIGKILL. Docker's `OOMKilled` field stayed `false` even though the kernel log shows an OOM kill. I do not know why. The `docker kill` run shows that the line `137 false` is the same for a different cause.
+
+**Fix:** none needed, it was an experiment.
+
+**Prevention:** exit code 137 only means SIGKILL (128 + 9); it does not say who sent it. Check `OOMKilled`, then the kernel log (`dmesg`). In this experiment `OOMKilled` was `false` while the kernel log showed an OOM kill, so `OOMKilled false` does not rule OOM out. A `docker kill` gives the same `137 false`, and the kernel log did not change after it.
+
+**Evidence:** [`docs/evidence/phase2.md`](evidence/phase2.md) section 12 (commands, `inspect` lines, `dmesg` lines, the `sleeper` comparison).
+
+---
+
+## #9: Experiment: amd64 build on the arm64 devbox failed with exec format error
+**Date:** 2026-11-30 | **Phase:** 2 | **Component:** Docker build (`--platform`) | **Time lost:** not measured (deliberate experiment)
+
+**This was a deliberate experiment on `devbox`, not a surprise failure.** I built my own Dockerfile for the other CPU type to see the symptom.
+
+**Symptom:** `docker build --platform linux/amd64 -t devops-project:amd64 .` stopped at step 4/6 (`RUN pip install ...`) with `exec /bin/sh: exec format error` and `exit code: 255`. Steps 1 to 3 (`FROM`, `WORKDIR`, `COPY`) had finished.
+
+**Diagnosis:** I read the message from the first line. It names `/bin/sh`, not `pip` or my packages, so `requirements.txt` was not the problem. The same Dockerfile had built before without the flag (evidence section 6). The base layer hashes differed from that arm64 build, so the same tag `python:3.15.2-slim` had given different layers for the amd64 platform. `devbox` is arm64, and the arm64 image of this Dockerfile runs on it (evidence sections 6 to 10). The build got through steps 1 to 3 and failed at step 4, the first `RUN`.
+
+**Root cause:** `--platform linux/amd64` made Docker use the amd64 version of the base image. Step 4 tried to start `/bin/sh` from that image, a program built for an amd64 CPU, on `devbox`'s arm64 CPU, and it failed with `exec format error`.
+
+**Fix:** none needed, it was an experiment. Building without the flag uses the host's own architecture and works (evidence section 6).
+
+**Prevention:** keep the image architecture the same as the server's. The Phase 3 plan is to build on `ubuntu-24.04-arm`, so the image stays arm64. When I see `exec format error`, the message names the program that could not start (`/bin/sh` here), and the architecture of the image is the first thing to check.
+
+**Evidence:** [`docs/evidence/phase2.md`](evidence/phase2.md) section 11 (the full build output).
 
 ---
 
