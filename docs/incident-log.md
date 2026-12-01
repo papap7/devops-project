@@ -1,19 +1,6 @@
   # Incident log
 
-Every failure I hit, newest first. One entry per incident. The goal is to show how I diagnose problems, so I write down what I tried and what was wrong, not just the fix.
 
-| # | Date | Phase | Title | Time lost |
-|---|------|-------|-------|-----------|
-| 10 | 2026-11-30 | 2 | Experiment: forced OOM showed exit 137 but OOMKilled false | not measured |
-| 9 | 2026-11-30 | 2 | Experiment: amd64 build on the arm64 devbox failed with exec format error | not measured |
-| 8 | 2026-11-26 | 2 | pytest delenv got a second argument that was not a default value: KeyError | 15 min |
-| 7 | 2026-11-26 | 2 | pytest assert compared the variable's name, not its value | 10 min |
-| 6 | 2026-11-11 | 1 | Retyped EC2 firewall fix stopped first boot: CLOUD: parameter not set | 30 min |
-| 5 | 2026-11-06 | 2 | flask --app app could not find the Flask application | 15 min |
-| 4 | 2026-11-05 | 1 | Experiment: stopping docker.service did not stop Docker, the socket did | 30 min |
-| 3 | 2026-11-04 | 1 | Experiment: invalid cloud-init.yaml still booted, status said done | 35 min |
-| 2 | 2026-11-03 | 1 | Experiment: empty GATEWAY_IP stopped first boot, VM left without a firewall | 5 min |
-| 1 | 2026-10-28 | 1 | runcmd script aborted, Docker never installed | 30 min |
 
 ---
 
