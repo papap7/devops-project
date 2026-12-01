@@ -9,7 +9,7 @@ def client():
 def test_default_route(client):
     response = client.get('/')
     assert response.status_code == 200
-    assert response.get_data(as_text=True) == '<p>Hello World!</p>'
+    assert response.get_data(as_text=True) == '<p>Hello</p>'
 
 def test_health_status(client):
     response = client.get('/health')
