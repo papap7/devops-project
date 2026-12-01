@@ -4,6 +4,8 @@ Every failure I hit, newest first. One entry per incident. The goal is to show h
 
 | # | Date | Phase | Title | Time lost |
 |---|------|-------|-------|-----------|
+| 12 | 2026-12-02 | 3 | Experiment: the failing test turned the check red, but the ruleset target had quotes around main and protected nothing | not measured |
+| 11 | 2026-12-02 | 3 | A docs-only test commit deleted the incident log index and merged because the check passed | not measured |
 | 10 | 2026-11-30 | 2 | Experiment: forced OOM showed exit 137 but OOMKilled false | not measured |
 | 9 | 2026-11-30 | 2 | Experiment: amd64 build on the arm64 devbox failed with exec format error | not measured |
 | 8 | 2026-11-26 | 2 | pytest delenv got a second argument that was not a default value: KeyError | 15 min |
@@ -14,6 +16,42 @@ Every failure I hit, newest first. One entry per incident. The goal is to show h
 | 3 | 2026-11-04 | 1 | Experiment: invalid cloud-init.yaml still booted, status said done | 35 min |
 | 2 | 2026-11-03 | 1 | Experiment: empty GATEWAY_IP stopped first boot, VM left without a firewall | 5 min |
 | 1 | 2026-10-28 | 1 | runcmd script aborted, Docker never installed | 30 min |
+
+---
+
+## #12: Experiment: the failing test turned the check red, but the ruleset target had quotes around main and protected nothing
+**Date:** 2026-12-02 | **Phase:** 3 | **Component:** GitHub ruleset `protect-main`, workflow `test.yml` | **Time lost:** not measured (deliberate experiment)
+
+**This was a deliberate experiment.** I wanted to see the required `pytest` check stop a bad change. The check failed as expected, but the merge was not blocked by the ruleset, which is what I did not expect.
+
+**Symptom:** after I pushed `exp/failing-test` and opened PR #4, the `pytest` check went red: `1 failed, 3 passed in 0.18s`, `AssertionError: assert '<p>Hello World!</p>' == '<p>Hello</p>'` at `tests/test_app.py:12`, `##[error]Process completed with exit code 1.` The merge box showed "All checks have failed" and a "Merge pull request" button that looked greyed out to me. The box did not show a message saying that merging is blocked. `gh api repos/papap7/devops-project/pulls/4` returned `mergeable: true` and `mergeable_state: unstable`.
+
+**Diagnosis:** in order. (1) I changed the expected string on line 12 of `tests/test_app.py` from `<p>Hello World!</p>` to `<p>Hello</p>` and pushed. (2) The run failed in the step "Test with pytest"; since pytest ran, checkout, Python setup and the install had worked. Only `test_default_route` was FAILED. (3) The merge box and the API did not show a blocked merge, so I checked the ruleset. (4) `gh api repos/papap7/devops-project/rules/branches/main` returned an empty list, so no rule applied to `main`. (5) `gh api repos/papap7/devops-project/rulesets/<id>` showed `"enforcement":"active"`, an empty `bypass_actors` list, and `"include":["refs/heads/\"main\""]`. These API commands were run from my Claude Code session on my Mac. I did not click "Merge pull request", because a merge would have put a failing test on `main`.
+
+**Root cause:** the ruleset's target pattern is `refs/heads/"main"`, with the quote characters inside it. It matches a branch literally named `"main"`, not `main`, so `protect-main` is active but protects nothing. The same reason explains incident #11: the ruleset was not what let that PR through. Why the quotes are in the field: when I filled in the branch targeting area I entered `"main"`, and the quote characters were saved as part of the pattern. The form accepted it without any warning, and the ruleset showed as active.
+
+**Fix:** I corrected the target in Settings so it now includes the default branch (`~DEFAULT_BRANCH`) instead of the pattern with the quotes. `gh api repos/papap7/devops-project/rules/branches/main` now lists four rules (`deletion`, `non_fast_forward`, `pull_request`, `required_status_checks` on `pytest`). PR #4 changed from `mergeable_state: unstable` to `blocked`, and the merge box now shows a "Required" label on `pytest`, a greyed-out merge button and the tooltip "Merging is blocked due to failing merge requirements". I then reverted the broken test commit with `git revert --no-edit HEAD` (`c60e797`) and pushed; run `46767363373` succeeded on that commit and `mergeable_state` became `clean`. I merged PR #4 myself (merge commit `7116f03`) instead of closing it, before taking a screenshot of the green state. The net change to `tests/` and `app/` on `main` is zero, because the revert undid the break exactly.
+
+**Prevention:** "enforcement: active" is not enough to know a ruleset protects a branch. After creating a ruleset, run `gh api repos/papap7/devops-project/rules/branches/main`: it lists the rules that apply to that branch, and an empty list means nothing protects it. Then test with a PR that should be blocked.
+
+**Evidence:** [`docs/evidence/phase3.md`](evidence/phase3.md) sections 2, 3 and 4 (log excerpt, the API output, and the screenshots `img/phase3-before-fix-check-red.png` and `img/phase3-after-fix-merge-blocked.png`).
+
+---
+
+## #11: A docs-only test commit deleted the incident log index and merged because the check passed
+**Date:** 2026-12-02 | **Phase:** 3 | **Component:** `docs/incident-log.md`, GitHub ruleset `protect-main` | **Time lost:** not measured
+
+**Symptom:** my commit `ci: ruleset test` (`c2a7fe2`) printed `1 file changed, 1 insertion(+), 14 deletions(-)` for `docs/incident-log.md`. PR #2 passed the `pytest` check and merged. After that, `origin/main` had an incident log with no intro paragraph and no index table.
+
+**Diagnosis:** in order, with the commands run from my Claude Code session on my Mac. (1) `git show c2a7fe2 --stat` showed that `docs/incident-log.md` was the only file changed (`15 +--------------`). (2) `git show c2a7fe2 -- docs/incident-log.md` showed the 14 removed lines: the intro paragraph and the whole table of incidents 1 to 10. (3) After `git fetch`, `git show origin/main:docs/incident-log.md` confirmed the damage was on `main`. (4) `gh api repos/papap7/devops-project/rulesets` showed `protect-main` with `"enforcement":"active"`. I first took that to mean the ruleset worked and the merge was allowed only because the check was green; incident #12 later showed the ruleset did not apply to `main` at all. (5) I had also reused `ci/test-job`, a branch PR #1 had already merged.
+
+**Root cause:** I deleted those lines myself with the Backspace key while editing the file. The commit was named like a ruleset test, but its only change was a docs file, so the tests had nothing to fail on and the check was green. A green check only means the tests passed; it does not mean the change was right, and pytest cannot see a docs change. The deletion was not caught before the merge.
+
+**Fix:** I made a new branch `ci/test-ruleset` from the updated `main` and restored the file. `git diff c03d3e0 HEAD` for that file printed nothing, so the content is identical to the version in commit `c03d3e0`, the last one before the deletion. I committed it as `da305ef` (`docs: restore incident log index`) and merged it through PR #3 (merge commit `4be7a18`). I did not rewrite history; the fix is a new commit.
+
+**Prevention:** read `git diff --staged` before every commit. A test of a rule needs a change that the rule should react to, so a ruleset test must break a test, not edit a docs file. Start each piece of work on a new branch from the updated `main`, not on a branch that is already merged.
+
+**Evidence:** commits `c2a7fe2` (the deletion) and `da305ef` (the restore), PR #2 and PR #3 on GitHub.
 
 ---
 
