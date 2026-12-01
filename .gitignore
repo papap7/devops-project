@@ -7,6 +7,17 @@ __pycache__/
 *.tfstate
 .terraform/
 *.tfvars
+.env.*
+!.env.example
+*.key
+*.tfstate.*
+.pytest_cache
 
 CLAUDE.md
-.claude/settings.local.json
+.claude/
+# Mentor files: stay on my Mac, not on GitHub
+docs/learning-log.md
+docs/diagrams/mentor/
+Claude outputs/
+
+.DS_Store
