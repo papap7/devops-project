@@ -2,29 +2,48 @@
 
 A self-directed learning project: a tested Flask app, packaged in Docker, built by GitHub Actions and deployed automatically to a Linux VM that I provision with code, with monitoring on top.
 
-I am building it phase by phase to learn DevOps fundamentals, and I keep notes on everything that breaks in [`docs/incident-log.md`](docs/incident-log.md).
+I am building it phase by phase to learn DevOps fundamentals, and I keep notes on everything that breaks in [`docs/incident-log.md`](docs/incident-log.md) (12 entries so far).
 
-## Status (updated November 12, 2026)
+## Status (updated December 2, 2026)
 
 | Phase | What | Status |
 |---|---|---|
 | 1 | Self-configuring server (cloud-init, Docker, UFW, SSH key) | Done ([evidence](docs/evidence/phase1.md)); also verified on AWS EC2 ([evidence](docs/evidence/ec2-raw.txt)) |
-| 2 | Containerize the Flask app | In progress: Flask app with `/health` and `/version` runs locally ([evidence](docs/evidence/phase2.md)); Dockerfile next |
-| 3 | CI with GitHub Actions (test, build, push to GHCR) | Not started |
+| 2 | Containerize the Flask app | Done ([evidence](docs/evidence/phase2.md)): pytest tests, non-root gunicorn image, runs on the VM with a restart policy, smoke test from my Mac returns 200 |
+| 3 | CI with GitHub Actions (test, build, push to GHCR) | In progress ([evidence](docs/evidence/phase3.md)): pytest runs on every PR and on `main`, and a ruleset blocks merging into `main` unless it passes |
 | 4 | Automated deployment (pull-based, health check, rollback) | Not started |
 | 5 | Infrastructure as code with Terraform | Not started |
 | 6 | Monitoring (Prometheus, Grafana), docs, demo | Not started |
 
-Next: finish Phase 2 (the Dockerfile), then Phase 3 (CI). Phases 4 to 6 have no fixed end date.
+Next: the Phase 3 build job (build an arm64 image on `ubuntu-24.04-arm`, scan it, push it to GHCR tagged with the commit SHA and `latest`). Phases 4 to 6 have no fixed end date.
 
-## Planned architecture
+## Architecture
 
-- **Server:** Ubuntu 24.04 VM on my Mac (Multipass), configured on first boot by a cloud-init file
-- **App:** Flask served by gunicorn in a container, with `/health` and `/version` endpoints
-- **CI:** GitHub Actions runs tests, builds an arm64 image and publishes it to GitHub Container Registry, tagged with the commit SHA
+**Built so far**
+- **Server:** Ubuntu 24.04 VM on my Mac (Multipass, arm64), configured on first boot by `cloud-init.yaml`: Docker, Compose v2, SSH key login only, UFW allowing SSH from my Mac and port 80
+- **App:** Flask served by gunicorn in a container (`python:3.15.2-slim`, non-root user), with `/`, `/health` and `/version` endpoints, published as `-p 80:5000 --restart unless-stopped`
+- **CI test gate:** a GitHub Actions workflow runs pytest on every pull request and on `main`; a repository ruleset requires that check before anything merges into `main`
+
+**Planned**
+- **CI build:** build an arm64 image, fail on CRITICAL scan findings, publish to GitHub Container Registry
 - **CD:** a systemd timer on the VM pulls the new image, health-checks it and rolls back if it fails
 - **IaC:** Terraform (Docker provider) manages the monitoring stack
 - **Monitoring:** Prometheus, Grafana and cAdvisor with one tested alert rule
+
+## Run the tests locally
+
+```
+python -m venv .venv
+source .venv/bin/activate
+pip install -r requirements-dev.txt
+python -m pytest -v
+```
+
+This is the same command the CI workflow runs ([`.github/workflows/test.yml`](.github/workflows/test.yml)).
+
+## Branch protection: checking that the safety net works
+
+I set up a ruleset to block failing pull requests, then opened a PR with a test broken on purpose (PR #4). The check went red, but GitHub still offered the merge button. The GitHub API listed no rules for `main`: the ruleset's target pattern was `refs/heads/"main"`, with the quote characters inside it, so it protected a branch literally named `"main"`. After I changed the target to the default branch, the same PR showed `mergeable_state: blocked`, and reverting the broken test unblocked it. See [Phase 3 evidence](docs/evidence/phase3.md) sections 2 to 4b and [incident #12](docs/incident-log.md).
 
 ## Why a local VM
 
@@ -51,11 +70,12 @@ Evidence: [`docs/evidence/ec2-raw.txt`](docs/evidence/ec2-raw.txt) (all command 
 ## Repository layout
 
 ```
-app/                  Flask app with /health and /version (Phase 2, in progress; tests planned)
-Dockerfile            Phase 2 (planned)
+app/                  Flask app: /, /health, /version (Phase 2, done)
+tests/                pytest tests for the app (Phase 2, done)
+Dockerfile            Non-root gunicorn image (Phase 2, done)
 cloud-init.yaml       Phase 1 (done)
+.github/workflows/    test.yml done; build and push next (Phase 3, in progress)
 deploy/               Phase 4 (planned)
-.github/workflows/    Phase 3 (planned)
 terraform/            Phase 5 (planned)
 monitoring/           Phase 6 (planned)
 docs/                 incident log and evidence for each phase
@@ -65,4 +85,4 @@ docs/                 incident log and evidence for each phase
 
 - This is a learning project. Decisions and mistakes are documented rather than hidden.
 - No secrets are stored in this repository.
-- I used Claude (Anthropic's AI assistant) as a reviewer and pair programmer on parts of this project, which is why it appears under Contributors on the commits it co-authored.
+- I used Claude (Anthropic's AI assistant) as a mentor and reviewer. I write the code, configuration and workflows myself; Claude helped draft parts of the documentation.
