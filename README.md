@@ -39,7 +39,7 @@ pip install -r requirements-dev.txt
 python -m pytest -v
 ```
 
-This is the same command the CI workflow runs ([`.github/workflows/test.yml`](.github/workflows/test.yml)).
+This is the same command the CI workflow runs ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)).
 
 ## Branch protection: checking that the safety net works
 
@@ -74,7 +74,7 @@ app/                  Flask app: /, /health, /version (Phase 2, done)
 tests/                pytest tests for the app (Phase 2, done)
 Dockerfile            Non-root gunicorn image (Phase 2, done)
 cloud-init.yaml       Phase 1 (done)
-.github/workflows/    test.yml done; build and push next (Phase 3, in progress)
+.github/workflows/    ci.yml: pytest on PRs and main; arm64 image build and push to GHCR on main (Phase 3, in progress)
 deploy/               Phase 4 (planned)
 terraform/            Phase 5 (planned)
 monitoring/           Phase 6 (planned)
