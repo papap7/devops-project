@@ -255,3 +255,5 @@ curl -s "https://ghcr.io/token?scope=repository:papap7/devops-project:pull"
 **Output:** a JSON object with a `token` field (not copied here). With that anonymous token, the tag list, manifests and config in sections 6 and 7 were all readable. The package page in section 7 shows the `Public` label.
 
 **What it proves:** the tag list, manifests and config in sections 6 and 7 were read with a token requested without any credentials. Those reads only succeed for a public package; for a private one GHCR refuses them without a login. A real `docker pull` from devbox is still to be done (it is the first step of Phase 4 anyway).
+
+**Finding:** I did not change the package visibility, and my security log (github.com/settings/security-log, search `package`) shows no visibility change. GitHub's docs say a new package starts private, but this one was public from its first push out of a public repo.
