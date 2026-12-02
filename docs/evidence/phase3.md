@@ -1,10 +1,10 @@
 # Phase 3 evidence: CI
 
-**Status:** in progress. 1 of 11 definition-of-done items done: changes reach `main` through a PR with a required passing check (sections 4 and 4b). Sections 2 and 3 show that ruleset `protect-main` did not apply to `main` at first, so that item was only met after the target fix. Section 1 shows the test workflow running, section 2 a failing test turning the check red, section 3 the ruleset finding.
+**Status:** in progress. 5 of 11 definition-of-done items done: changes reach `main` through a PR with a required passing check (sections 4 and 4b); test job first, build and push only on `main` (section 5); build on `ubuntu-24.04-arm` (section 6); push to GHCR with SHA and `latest` tags (section 7); package public (section 8). Sections 2 and 3 show that ruleset `protect-main` did not apply to `main` at first, so the PR item was only met after the target fix. Section 1 shows the test workflow running, section 2 a failing test turning the check red, section 3 the ruleset finding.
 
-**Date started:** 2026-12-02 | **Host:** Mac (Apple Silicon); GitHub-hosted runner `ubuntu-latest`, Python 3.15.2
+**Date started:** 2026-12-02 | **Host:** Mac (Apple Silicon); GitHub-hosted runners `ubuntu-latest` (pytest, Python 3.15.2) and `ubuntu-24.04-arm` (image build, sections 5 to 8)
 
-**Built from:** `.github/workflows/test.yml` at commit `c03d3e0`; ruleset `protect-main` (repo Settings, Rules; it is a GitHub setting, not a commit); sections 2 and 3: the broken test commit `249fae7` on branch `exp/failing-test` (PR #4, merged as `7116f03` after the revert `c60e797`; `tests/` and `app/` on `main` are unchanged by it)
+**Built from:** sections 1 to 4b: `.github/workflows/test.yml` at commit `c03d3e0`; ruleset `protect-main` (repo Settings, Rules; it is a GitHub setting, not a commit); sections 2 and 3: the broken test commit `249fae7` on branch `exp/failing-test` (PR #4, merged as `7116f03` after the revert `c60e797`; `tests/` and `app/` on `main` are unchanged by it). Sections 5 to 8: `Dockerfile` with `ARG`/`ENV COMMIT_SHA` (commit `84fd033`) and the workflow renamed to `.github/workflows/ci.yml` with the `build` job (commit `9be6246`), both merged in PR #8 as `7994995`
 
 ---
 
@@ -141,3 +141,117 @@ View this run on GitHub: https://github.com/papap7/devops-project/actions/runs/4
 **Screenshot:** none of the green PR before the merge, because I clicked "Merge pull request" before taking one. What I have instead: run `46767363373` succeeded with `headSha` `c60e7972e7f0463486013fef2f5e557c3a101a84`, which is the revert commit; `gh api repos/papap7/devops-project/pulls/4` returned `mergeable_state: clean` before the merge (read from my Claude Code session); and PR #4 merged at 2026-12-01T23:12:36Z as `7116f03`, after which the push run `46767537233` on `main` also succeeded. The net change on `main` is zero: `git diff 4be7a18 origin/main -- tests app` is empty.
 
 **What it proves:** the same PR that was blocked with the broken test (section 4) got a green `pytest` check once the test was reverted, and GitHub then let me merge it. So the ruleset blocks only a failing change and allows a passing one: a failing test cannot reach `main` through a PR, and a green one can.
+
+## 5. Test job first; build and push only on `main`
+
+**Claim:** in `ci.yml`, the `build` job waits for `pytest` (`needs: pytest`) and runs only on a push to `main` (`if: github.ref == 'refs/heads/main' && github.event_name == 'push'`). On a PR it is skipped, so PR code never reaches GHCR.
+
+**Commands** (on my Mac, 2026-12-03):
+```
+gh run view 46952424796 --json event,headBranch,headSha,jobs --jq '{event, headBranch, headSha: .headSha[:7], jobs: [.jobs[] | [.name,.conclusion]]}'
+gh run view 46952730482
+git log origin/main -1 --format=%H    # run right after the PR #8 merge, before later merges moved main
+```
+
+**Output:**
+```
+{"event":"pull_request","headBranch":"feat/build-push","headSha":"9be6246","jobs":[["pytest","success"],["build","skipped"]]}
+
+✓ main ci · 46952730482
+Triggered via push about 12 minutes ago
+
+JOBS
+✓ pytest in 14s (ID 143718318162)
+✓ build in 28s (ID 143718542479)
+
+ARTIFACTS
+papap7~devops-project~N628H4.dockerbuild
+
+799499596a87d549e2565766b6d83513bd328327
+```
+
+**What it proves:** the same workflow behaved differently on the two events. On PR #8 (`pull_request`), `pytest` passed and `build` was skipped. After the merge (`push` to `main`, merge commit `7994995`), `pytest` passed first and then `build` ran and succeeded. The `.dockerbuild` artifact is the build record that `docker/build-push-action` attaches to the run, not the image. A later finding: every merge to `main` builds and pushes, including docs-only merges (PRs #9 and #7 also produced images, see section 7).
+
+## 6. Built on `ubuntu-24.04-arm`, image is `linux/arm64`
+
+**Claim:** the `build` job ran on GitHub's arm64 runner, and the image in GHCR is `linux/arm64`, so it matches devbox without emulation.
+
+**Command** (on my Mac):
+```
+gh run view --job=143718542479 --log | grep -m3 -iE "Image:|arm64"
+```
+
+**Output:**
+```
+build	Set up job	2026-12-02T19:31:10.2578559Z Image: ubuntu-24.04-arm
+build	Set up job	2026-12-02T19:31:10.2580459Z Included Software: https://github.com/actions/runner-images/blob/ubuntu24-arm64/20261122.193/images/ubuntu/Ubuntu2404-Arm64-Readme.md
+build	Set up job	2026-12-02T19:31:10.2582487Z Image Release: https://github.com/actions/runner-images/releases/tag/ubuntu24-arm64%2F20261122.193
+```
+
+**Commands** (on my Mac, from my Claude Code session, 2026-12-03): read the image's config straight from GHCR with an anonymous pull token, without downloading the image.
+```
+T=$(curl -s "https://ghcr.io/token?scope=repository:papap7/devops-project:pull" | python3 -c "import sys,json;print(json.load(sys.stdin)['token'])")
+# for each tag: get the manifest, take its config digest, read the config blob
+curl -s -H "Authorization: Bearer $T" -H "Accept: application/vnd.docker.distribution.manifest.v2+json" https://ghcr.io/v2/papap7/devops-project/manifests/<tag>
+curl -sL -H "Authorization: Bearer $T" https://ghcr.io/v2/papap7/devops-project/blobs/<config digest>
+```
+
+**Output** (selected fields of the config):
+```
+== 799499596a87d549e2565766b6d83513bd328327  config sha256:95c41d65d00430e7be789d50cb6162fdf406f3eb032ddf2d0ca202a6e8caab31
+os/arch: linux/arm64
+created: 2026-12-02T19:31:20.445272974Z
+['COMMIT_SHA=799499596a87d549e2565766b6d83513bd328327']
+User: appuser
+
+== latest  config sha256:d4cd872648d75fb129da0bf927c0fd5a7206cd4d8f09a6ea33535ddd138e2377
+os/arch: linux/arm64
+created: 2026-12-02T19:44:28.992648212Z
+['COMMIT_SHA=9663ee75b972dbcd938a9f96b92c5218eb5d8ed6']
+User: appuser
+```
+
+**What it proves:** the job log names the runner `ubuntu-24.04-arm`, and the image config says `linux/arm64`, so the image was built natively for the same architecture as devbox (compare incident #9, the wrong-architecture experiment). The config also shows that the commit SHA is baked into each image as `COMMIT_SHA`, matching its tag, and that the container still runs as `appuser`.
+
+## 7. Pushed to GHCR with the commit SHA and `latest` tags
+
+**Claim:** each build on `main` pushes two tags: the full commit SHA, which never moves, and `latest`, which moves to the newest build.
+
+**Commands** (on my Mac, from my Claude Code session, 2026-12-03; `$T` is the anonymous token from section 6):
+```
+curl -s -H "Authorization: Bearer $T" https://ghcr.io/v2/papap7/devops-project/tags/list
+curl -sI -H "Authorization: Bearer $T" -H "Accept: application/vnd.docker.distribution.manifest.v2+json" https://ghcr.io/v2/papap7/devops-project/manifests/<tag> | grep -i docker-content-digest
+gh run list --branch main --event push --limit 3 --json databaseId,headSha,conclusion --jq '.[] | [.databaseId, .headSha[:7], .conclusion] | @tsv'
+```
+
+**Output:**
+```
+{"name":"papap7/devops-project","tags":["799499596a87d549e2565766b6d83513bd328327","latest","c4d7d4e72498063c5eae6f84432bbbddbc8222d6","9663ee75b972dbcd938a9f96b92c5218eb5d8ed6"]}
+
+latest                                    sha256:f4cac409b1d36e75224813a00908312cbdee7b86a5a75f2e281cd2da8bf08827
+9663ee75b972dbcd938a9f96b92c5218eb5d8ed6  sha256:f4cac409b1d36e75224813a00908312cbdee7b86a5a75f2e281cd2da8bf08827
+799499596a87d549e2565766b6d83513bd328327  sha256:eefb3e39df56ca8781eb10d5a1bd8332c8c54530b0cbcb51edaa635f7cfb702a
+
+46955273380	9663ee7	success
+46954671346	c4d7d4e	success
+46952730482	7994995	success
+```
+
+**Screenshot:** the package page. It shows `Public`, the `latest` tag together with `9663ee75b972dbcd938a9f96b92c5218eb5d8ed6` on the newest version, and separate versions tagged `c4d7d4e72498063c5eae6f84432bbbddbc8222d6` and `799499596a87d549e2565766b6d83513bd328327`.
+
+![GHCR package page: Public, latest and 9663ee7 on the newest version, older versions tagged c4d7d4e and 7994995](img/phase3-ghcr-package-tags.png)
+
+**What it proves:** three merges to `main` (PR #8 as `7994995`, PR #9 as `c4d7d4e`, PR #7 as `9663ee7`) each produced an image tagged with its full commit SHA. `latest` has the same digest as `9663ee7`, the newest build, and no longer points at `7994995`, which keeps its own tag and digest. So `latest` moves and the SHA tags do not. That is why Phase 4 must compare and roll back by SHA tag or digest, not by `latest`.
+
+## 8. The package is public
+
+**Claim:** anyone can pull the image without logging in, so devbox can pull it without a token.
+
+**Command** (on my Mac, from my Claude Code session, 2026-12-03; not logged in to ghcr.io in this command):
+```
+curl -s "https://ghcr.io/token?scope=repository:papap7/devops-project:pull"
+```
+
+**Output:** a JSON object with a `token` field (not copied here). With that anonymous token, the tag list, manifests and config in sections 6 and 7 were all readable. The package page in section 7 shows the `Public` label.
+
+**What it proves:** the tag list, manifests and config in sections 6 and 7 were read with a token requested without any credentials. Those reads only succeed for a public package; for a private one GHCR refuses them without a login. A real `docker pull` from devbox is still to be done (it is the first step of Phase 4 anyway).
