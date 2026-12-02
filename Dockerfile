@@ -10,4 +10,7 @@ USER appuser
 
 COPY app/ /usr/src/devops-project/app/
 
+ARG COMMIT_SHA="unknown"
+ENV COMMIT_SHA=$COMMIT_SHA
+
 CMD ["gunicorn", "--bind", "0.0.0.0:5000", "app.main:app"]
