@@ -1,10 +1,10 @@
 # Phase 3 evidence: CI
 
-**Status:** in progress. 5 of 11 definition-of-done items done: changes reach `main` through a PR with a required passing check (sections 4 and 4b); test job first, build and push only on `main` (section 5); build on `ubuntu-24.04-arm` (section 6); push to GHCR with SHA and `latest` tags (section 7); package public (section 8). Sections 2 and 3 show that ruleset `protect-main` did not apply to `main` at first, so the PR item was only met after the target fix. Section 1 shows the test workflow running, section 2 a failing test turning the check red, section 3 the ruleset finding.
+**Status:** in progress. 6 of 11 definition-of-done items done: changes reach `main` through a PR with a required passing check (sections 4 and 4b); test job first, build and push only on `main` (section 5); build on `ubuntu-24.04-arm` (section 6); push to GHCR with SHA and `latest` tags (section 7); package public (section 8); every action pinned to a full commit SHA, enforced by a repo setting (section 9). Sections 2 and 3 show that ruleset `protect-main` did not apply to `main` at first, so the PR item was only met after the target fix. Section 1 shows the test workflow running, section 2 a failing test turning the check red, section 3 the ruleset finding.
 
 **Date started:** 2026-12-02 | **Host:** Mac (Apple Silicon); GitHub-hosted runners `ubuntu-latest` (pytest, Python 3.15.2) and `ubuntu-24.04-arm` (image build, sections 5 to 8)
 
-**Built from:** sections 1 to 4b: `.github/workflows/test.yml` at commit `c03d3e0`; ruleset `protect-main` (repo Settings, Rules; it is a GitHub setting, not a commit); sections 2 and 3: the broken test commit `249fae7` on branch `exp/failing-test` (PR #4, merged as `7116f03` after the revert `c60e797`; `tests/` and `app/` on `main` are unchanged by it). Sections 5 to 8: `Dockerfile` with `ARG`/`ENV COMMIT_SHA` (commit `84fd033`) and the workflow renamed to `.github/workflows/ci.yml` with the `build` job (commit `9be6246`), both merged in PR #8 as `7994995`
+**Built from:** sections 1 to 4b: `.github/workflows/test.yml` at commit `c03d3e0`; ruleset `protect-main` (repo Settings, Rules; it is a GitHub setting, not a commit); sections 2 and 3: the broken test commit `249fae7` on branch `exp/failing-test` (PR #4, merged as `7116f03` after the revert `c60e797`; `tests/` and `app/` on `main` are unchanged by it). Sections 5 to 8: `Dockerfile` with `ARG`/`ENV COMMIT_SHA` (commit `84fd033`) and the workflow renamed to `.github/workflows/ci.yml` with the `build` job (commit `9be6246`), both merged in PR #8 as `7994995`. Section 9: `.github/workflows/ci.yml` on `main` at `f6c483d` (the file last changed in `9be6246`); repo setting "Require actions to be pinned to a full-length commit SHA" (Settings, Actions, General; a GitHub setting, not a commit); experiment commit `58a8c93` on branch `exp/unpinned-action` (PR #11, closed without merging)
 
 ---
 
@@ -257,3 +257,105 @@ curl -s "https://ghcr.io/token?scope=repository:papap7/devops-project:pull"
 **What it proves:** the tag list, manifests and config in sections 6 and 7 were read with a token requested without any credentials. Those reads only succeed for a public package; for a private one GHCR refuses them without a login. A real `docker pull` from devbox is still to be done (it is the first step of Phase 4 anyway).
 
 **Finding:** I did not change the package visibility, and my security log (github.com/settings/security-log, search `package`) shows no visibility change. GitHub's docs say a new package starts private, but this one was public from its first push out of a public repo.
+
+## 9. Every action is pinned to a full commit SHA, and GitHub enforces it
+
+**Claim:** every `uses:` line in my workflows points at a full 40-character commit SHA; each SHA is the commit its `# vX` comment names; and since I turned on the repo setting "Require actions to be pinned to a full-length commit SHA", GitHub refuses to run an unpinned action.
+
+**Why it matters:** a tag like `v7` is a label that can be moved to different code (trivy-action, March 2026). A commit SHA always means the same code.
+
+### 9a. All pins are full SHAs
+
+**Commands** (on my Mac, on `main` at `f6c483d`, 2026-12-03):
+```
+grep -n "uses:" .github/workflows/*.yml
+grep -n "uses:" .github/workflows/*.yml | grep -vE "@[0-9a-f]{40}( |$)"
+```
+
+**Output:**
+```
+17:      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+20:        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+38:      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+41:        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
+48:        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+
+(second command: no output)
+```
+
+**What it proves:** `ci.yml` is the only workflow file, it uses four actions in five places, and the second command, which prints every `uses:` line not followed by `@` and exactly 40 hex characters, prints nothing. So no action is referenced by a tag or a short SHA.
+
+### 9b. Each SHA is the release its comment names
+
+**Commands** (on my Mac, 2026-12-03):
+```
+gh api repos/actions/checkout/git/ref/tags/v7.0.1 --jq '.object.type + " " + .object.sha'
+gh api repos/actions/setup-python/git/ref/tags/v7.1.0 --jq '.object.type + " " + .object.sha'
+gh api repos/docker/login-action/git/ref/tags/v4.8.0 --jq '.object.type + " " + .object.sha'
+gh api repos/docker/build-push-action/git/ref/tags/v7.4.0 --jq '.object.type + " " + .object.sha'
+```
+
+**Output:**
+```
+commit 3d3c42e5aac5ba805825da76410c181273ba90b1
+commit 6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+commit 8aa5831fb8d48d8f76594c7ddde61ae58019f550
+commit c3c9e263c25d99ce0380d002d59b67737d91b0dc
+```
+
+**What it proves:** each release tag points directly at a commit (type `commit`, a lightweight tag, so no second lookup is needed), and each of those commits is exactly the SHA in the matching `uses:` line in 9a. The version comments are accurate on 2026-12-03. If a tag is moved later, my pins still point at the reviewed code.
+
+### 9c. The repo setting is on
+
+**Command:**
+```
+gh api repos/papap7/devops-project/actions/permissions
+```
+
+**Output** before (run from my Claude Code session on my Mac while checking the branches, 2026-12-03) and after I turned the setting on (later the same day):
+```
+before: {"enabled":true,"allowed_actions":"all","sha_pinning_required":false}
+after:  {"enabled":true,"allowed_actions":"all","sha_pinning_required":true}
+```
+
+**What it proves:** `sha_pinning_required` changed from `false` to `true`. `allowed_actions` is still `all`: any publisher is allowed, but only when pinned.
+
+### 9d. Experiment: an unpinned action is refused
+
+**Setup:** on branch `exp/unpinned-action` I changed line 20 of `ci.yml` from `actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0` to `actions/setup-python@v7` (commit `58a8c93`) and opened PR #11.
+
+**Commands** (on my Mac):
+```
+gh pr checks 11
+gh run view 46962502869
+gh run view 46962502869 --log-failed
+```
+
+**Output** (`--log-failed` excerpt: its last lines):
+```
+pytest	fail	6s	https://github.com/papap7/devops-project/actions/runs/46962502869/job/143754183298
+build	skipping	0	https://github.com/papap7/devops-project/actions/runs/46962502869/job/143754288636
+
+X exp/unpinned-action ci papap7/devops-project#11 · 46962502869
+Triggered via pull_request about 3 minutes ago
+
+JOBS
+X pytest in 6s (ID 143754183298)
+  X Set up job
+- build in 0s (ID 143754288636)
+
+ANNOTATIONS
+X The action actions/setup-python@v7 is not allowed in papap7/devops-project because all actions must be pinned to a full-length commit SHA.
+pytest: .github#31
+
+pytest	Set up job	2026-12-02T20:22:08.9506665Z Prepare workflow directory
+pytest	Set up job	2026-12-02T20:22:08.9810769Z Prepare all required actions
+pytest	Set up job	2026-12-02T20:22:08.9877941Z Getting action download info
+pytest	Set up job	2026-12-02T20:22:09.6655291Z ##[error]The action actions/setup-python@v7 is not allowed in papap7/devops-project because all actions must be pinned to a full-length commit SHA.
+```
+
+**Screenshot:** the `pytest` job page: "failed in 6s", the "Set up job" step marked failed, and line 27 of its log with the same error.
+
+![pytest job on PR #11: Set up job failed with "actions/setup-python@v7 is not allowed ... must be pinned to a full-length commit SHA"](img/phase3-unpinned-action-blocked.png)
+
+**What it proves:** with the setting on, GitHub stopped the job in "Set up job", while it was fetching the actions ("Getting action download info"), before any step ran. Checkout never ran and the unpinned action was never downloaded or executed. `build` was skipped because its `needs: pytest` failed, and the failed required check left PR #11 `BLOCKED`. I closed PR #11 without merging. So an unpinned action cannot run in this repo, even if I forget to pin one.
