@@ -212,3 +212,67 @@ To                         Action      From
 ## 9. Commit
 
 **Link:** https://github.com/papap7/devops-project/commit/29923b3
+
+## 10. Carryover: Docker-published ports bypass UFW
+
+**Claim:** a port published with `-p` is reachable from my Mac even though UFW does not allow it; binding the port to `127.0.0.1` keeps it local to devbox.
+
+### 10a. The bypass (2026-12-03)
+
+**Setup:** in devbox, image `devops-project:sha-test` (built from `84fd033` on `feat/build-push` with `--build-arg COMMIT_SHA=test123`), published on port 8080. UFW rules as in section 7: only 22 (from my Mac) and 80 are allowed in.
+
+**Commands (in devbox):**
+```
+docker run --rm -d -p 8080:5000 --name sha-test devops-project:sha-test
+docker ps
+```
+
+**Output:**
+```
+CONTAINER ID   IMAGE                     COMMAND                  CREATED          STATUS          PORTS                                         NAMES
+9007657bda70   devops-project:sha-test   "gunicorn --bind 0.0…"   21 seconds ago   Up 20 seconds   0.0.0.0:8080->5000/tcp, [::]:8080->5000/tcp   sha-test
+a253bf7a87e1   devops-project            "gunicorn --bind 0.0…"   2 days ago       Up 2 days       0.0.0.0:80->5000/tcp, [::]:80->5000/tcp       project
+```
+
+**Command (on my Mac):**
+```
+curl -m 5 192.168.252.7:8080/version
+```
+
+**Output:**
+```
+{"version":"test123"}
+```
+
+**What it proves:** port 8080 is not in UFW's rules, but my Mac still reached the container. Docker's iptables rules rewrite the destination (DNAT) to the container and send the packet down the FORWARD path, where Docker's chains accept it before UFW's. UFW's deny-incoming only covers the INPUT path (traffic to devbox itself).
+
+### 10b. The fix: bind to 127.0.0.1
+
+**Commands (in devbox):**
+```
+docker stop sha-test
+docker run --rm -d -p 127.0.0.1:8080:5000 --name sha-test devops-project:sha-test
+docker ps
+curl localhost:8080/version
+```
+
+**Output:**
+```
+CONTAINER ID   IMAGE                     COMMAND                  CREATED         STATUS         PORTS                                     NAMES
+d501f58c5c33   devops-project:sha-test   "gunicorn --bind 0.0…"   5 seconds ago   Up 5 seconds   127.0.0.1:8080->5000/tcp                  sha-test
+a253bf7a87e1   devops-project            "gunicorn --bind 0.0…"   2 days ago      Up 2 days      0.0.0.0:80->5000/tcp, [::]:80->5000/tcp   project
+
+{"version":"test123"}
+```
+
+**Command (on my Mac):**
+```
+curl -m 5 192.168.252.7:8080/version
+```
+
+**Output:**
+```
+curl: (28) Connection timed out after 5006 milliseconds
+```
+
+**What it proves:** with the same image and port, binding to `127.0.0.1` keeps the container reachable inside devbox and unreachable from my Mac. The app on port 80 stays on `0.0.0.0` on purpose, because it is meant to be public.
