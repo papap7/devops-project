@@ -1,10 +1,10 @@
 # Phase 3 evidence: CI
 
-**Status:** in progress. 6 of 11 definition-of-done items done: changes reach `main` through a PR with a required passing check (sections 4 and 4b); test job first, build and push only on `main` (section 5); build on `ubuntu-24.04-arm` (section 6); push to GHCR with SHA and `latest` tags (section 7); package public (section 8); every action pinned to a full commit SHA, enforced by a repo setting (section 9). Sections 2 and 3 show that ruleset `protect-main` did not apply to `main` at first, so the PR item was only met after the target fix. Section 1 shows the test workflow running, section 2 a failing test turning the check red, section 3 the ruleset finding.
+**Status:** in progress. 7 of 11 definition-of-done items done: changes reach `main` through a PR with a required passing check (sections 4 and 4b); test job first, build and push only on `main` (section 5); build on `ubuntu-24.04-arm` (section 6); push to GHCR with SHA and `latest` tags (section 7); package public (section 8); every action pinned to a full commit SHA, enforced by a repo setting (section 9); image scan fails the build on CRITICAL (section 10). Sections 2 and 3 show that ruleset `protect-main` did not apply to `main` at first, so the PR item was only met after the target fix. Section 1 shows the test workflow running, section 2 a failing test turning the check red, section 3 the ruleset finding.
 
-**Date started:** 2026-12-02 | **Host:** Mac (Apple Silicon); GitHub-hosted runners `ubuntu-latest` (pytest, Python 3.15.2) and `ubuntu-24.04-arm` (image build, sections 5 to 8)
+**Date started:** 2026-12-02 | **Host:** Mac (Apple Silicon); GitHub-hosted runners `ubuntu-latest` (pytest, Python 3.15.2) and `ubuntu-24.04-arm` (image build and scan, sections 5 to 8 and 10); `devbox` (Trivy by hand, section 10a)
 
-**Built from:** sections 1 to 4b: `.github/workflows/test.yml` at commit `c03d3e0`; ruleset `protect-main` (repo Settings, Rules; it is a GitHub setting, not a commit); sections 2 and 3: the broken test commit `249fae7` on branch `exp/failing-test` (PR #4, merged as `7116f03` after the revert `c60e797`; `tests/` and `app/` on `main` are unchanged by it). Sections 5 to 8: `Dockerfile` with `ARG`/`ENV COMMIT_SHA` (commit `84fd033`) and the workflow renamed to `.github/workflows/ci.yml` with the `build` job (commit `9be6246`), both merged in PR #8 as `7994995`. Section 9: `.github/workflows/ci.yml` on `main` at `f6c483d` (the file last changed in `9be6246`); repo setting "Require actions to be pinned to a full-length commit SHA" (Settings, Actions, General; a GitHub setting, not a commit); experiment commit `58a8c93` on branch `exp/unpinned-action` (PR #11, closed without merging)
+**Built from:** sections 1 to 4b: `.github/workflows/test.yml` at commit `c03d3e0`; ruleset `protect-main` (repo Settings, Rules; it is a GitHub setting, not a commit); sections 2 and 3: the broken test commit `249fae7` on branch `exp/failing-test` (PR #4, merged as `7116f03` after the revert `c60e797`; `tests/` and `app/` on `main` are unchanged by it). Sections 5 to 8: `Dockerfile` with `ARG`/`ENV COMMIT_SHA` (commit `84fd033`) and the workflow renamed to `.github/workflows/ci.yml` with the `build` job (commit `9be6246`), both merged in PR #8 as `7994995`. Section 9: `.github/workflows/ci.yml` on `main` at `f6c483d` (the file last changed in `9be6246`); repo setting "Require actions to be pinned to a full-length commit SHA" (Settings, Actions, General; a GitHub setting, not a commit); experiment commit `58a8c93` on branch `exp/unpinned-action` (PR #11, closed without merging). Section 10: scan step added in commit `124c5fe` (PR #14, merged as `723dc9e`); temporary test commit `34887ec` (PR #15, merged as `d8a0b55`); its revert `80164e0` (PR #16, merged as `7d00e89`). `ci.yml` is identical in `723dc9e` and `7d00e89`
 
 ---
 
@@ -359,3 +359,149 @@ pytest	Set up job	2026-12-02T20:22:09.6655291Z ##[error]The action actions/setup
 ![pytest job on PR #11: Set up job failed with "actions/setup-python@v7 is not allowed ... must be pinned to a full-length commit SHA"](img/phase3-unpinned-action-blocked.png)
 
 **What it proves:** with the setting on, GitHub stopped the job in "Set up job", while it was fetching the actions ("Getting action download info"), before any step ran. Checkout never ran and the unpinned action was never downloaded or executed. `build` was skipped because its `needs: pytest` failed, and the failed required check left PR #11 `BLOCKED`. I closed PR #11 without merging. So an unpinned action cannot run in this repo, even if I forget to pin one.
+
+## 10. The image scan fails the build on CRITICAL
+
+**Claim:** the `build` job builds the image without pushing it, scans it with Trivy, and pushes only if the scan finds no fixable CRITICAL vulnerability. A failed scan skips the push, so nothing new reaches GHCR. The pushed image is the exact image that was scanned.
+
+**Why it matters:** `pytest` checks that my code works. It says nothing about the Debian and Python packages inside the image. In Phase 4, devbox will run whatever reaches GHCR.
+
+### 10a. Baseline by hand on devbox
+
+**Commands** (in devbox, 2026-12-07 session; Trivy's log timestamps are UTC, starting 2026-12-06T21:37Z). Every run used `docker run --rm aquasec/trivy:0.76.0 image --severity CRITICAL --timeout 15m` plus the flags and image below. I read the exit code with `echo $?` right after the scan (as a separate command, or after `;` or `&&` on the same line).
+
+**Output** (summary of each run):
+```
+image                    extra flags                       result                     exit
+nginx:1.21 (debian 11.3) --exit-code 1                     Total: 31 (CRITICAL: 31)   not read
+nginx:1.21               --ignore-unfixed --exit-code 1    Total: 22 (CRITICAL: 22)   1
+nginx:1.21               --ignore-unfixed                  Total: 22 (CRITICAL: 22)   0
+nginx:stable (deb 13.8)  --ignore-unfixed --exit-code 1    0                          0
+my image :latest         --ignore-unfixed --exit-code 1    0 (debian + 10 python-pkg) 0
+my image :latest         --exit-code 1                     0 (debian + 10 python-pkg) not read reliably
+```
+
+**What it proves:** the 9 findings that `--ignore-unfixed` removed are the ones with status `affected`, `will_not_fix` or `fix_deferred` (no fixed version); all 22 left have status `fixed`. Trivy's exit code is 0 by default even with findings, so the gate only works with `--exit-code 1`. My own image had no CRITICAL findings before I added the scan to CI. The first attempt without `--timeout` stopped with `context deadline exceeded` (Trivy's default time limit), which is why the CI step sets a timeout.
+
+### 10b. The scan step and its pins
+
+**Command** (on my Mac):
+```
+git show 7d00e89:.github/workflows/ci.yml | sed -n '46,70p'
+```
+
+**Output:**
+```
+      -
+        name: Build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          load: true
+          push: false
+          build-args: COMMIT_SHA=${{ github.sha }}
+          tags: |
+            ghcr.io/papap7/devops-project:${{ github.sha }}
+            ghcr.io/papap7/devops-project:latest
+          context: .
+      -
+        name: Run Trivy vulnerability scanner
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: v0.76.0
+          image-ref: ghcr.io/papap7/devops-project:${{ github.sha }}
+          format: table
+          exit-code: 1
+          ignore-unfixed: true
+          severity: CRITICAL
+          timeout: 15m
+      -
+        name: Push
+        run: docker push --all-tags ghcr.io/papap7/devops-project
+```
+
+**Commands** (on my Mac, from my Claude Code session, 2026-12-07): check that the pin is the commit behind `v0.36.0`, read the action's default Trivy version at that commit, and read the advisories.
+```
+gh api repos/aquasecurity/trivy-action/git/ref/tags/v0.36.0 --jq '.object.type + " " + .object.sha'
+gh api repos/aquasecurity/trivy-action/git/tags/a9c7b0f06e461e9d4b4d1711f154ee024b8d7ab8 --jq '.tag + " -> " + .object.type + " " + .object.sha'
+gh api "repos/aquasecurity/trivy-action/contents/action.yaml?ref=ed142fd0673e97e23eac54620cfb913e5ce36c25" -H "Accept: application/vnd.github.raw" | grep -A3 '^  version:'
+gh api repos/aquasecurity/trivy/security-advisories
+```
+
+**Output** (advisories: ID, date, shortened summary and affected range of the four relevant ones):
+```
+tag a9c7b0f06e461e9d4b4d1711f154ee024b8d7ab8
+v0.36.0 -> commit ed142fd0673e97e23eac54620cfb913e5ce36c25
+
+  version:
+    description: 'Trivy version to use'
+    required: false
+    default: 'v0.70.0'
+
+GHSA-69fq-xp46-6x23  2026-03-21  Trivy ecosystem supply chain temporarily compromised   trivy =0.69.4; trivy-action <0.35.0; setup-trivy <0.2.6
+GHSA-q3fv-x8vg-qqm4  2026-06-04  Helm chart tar bomb causes OOM                          trivy <0.71.0
+GHSA-mcj4-mphf-j9ff  2026-06-15  Path traversal via a crafted vulnerability database     trivy <0.71.1
+GHSA-8rc5-4fr6-64pw  2026-06-30  Path traversal in Trivy plugin manager                  trivy <0.72.0
+```
+
+**What it proves:** unlike the four actions in 9b, `v0.36.0` is an annotated tag: the ref points at a tag object (`a9c7b0f…`), and that object points at commit `ed142fd…`, which is the SHA in `uses:`. v0.36.0 is outside the March 2026 compromise range (trivy-action below 0.35.0). Pinning the action does not pin the Trivy binary it downloads: the default at this commit is `v0.70.0`, which is inside three advisory ranges, so the step sets `version: v0.76.0`, the version I tested on devbox. The vulnerability database is deliberately not pinned; it is downloaded fresh on every run.
+
+### 10c. Three runs on `main`: pass, block, pass again
+
+**Commands** (on my Mac, from my Claude Code session, 2026-12-07):
+```
+gh run list --workflow ci.yml --branch main --event push --limit 3 --json databaseId,headSha,conclusion,createdAt --jq '.[] | [.databaseId, .headSha[:7], .conclusion, .createdAt] | @tsv'
+gh run view <run> --json jobs --jq '.jobs[] | select(.name=="build") | .steps[] | .name + ": " + .conclusion'
+gh run view <run> --job <build job> --log | grep -E 'found version|Cache hit|Detected OS|Total:|##\[error\]|: digest:'
+```
+
+**Output:**
+```
+47724285538  7d00e89  success  2026-12-07T00:43:24Z
+47723657756  d8a0b55  failure  2026-12-07T00:37:44Z
+47722897757  723dc9e  success  2026-12-07T00:30:49Z
+```
+
+| Run | Commit | Scanned | Scan result | Build / Scan / Push |
+|---|---|---|---|---|
+| 47722897757 | `723dc9e` (PR #14, scan added) | my image (debian 13.8) | debian 0, 10 python-pkg targets 0 | success / success / success |
+| 47723657756 | `d8a0b55` (PR #15, `image-ref: nginx:1.21`) | nginx:1.21 (debian 11.3) | `Total: 22 (CRITICAL: 22)`, `##[error]Process completed with exit code 1.` | success / **failure** / **skipped** |
+| 47724285538 | `7d00e89` (PR #16, revert) | my image (debian 13.8) | debian 0, 10 python-pkg targets 0 | success / success / success |
+
+Trivy version: the first run logged `found version: 0.76.0 for v0.76.0/Linux/ARM64` and saved it to the cache; the next two logged `Cache hit for: trivy-binary-v0.76.0-Linux-ARM64`.
+
+Push lines from the two green runs:
+```
+723dc9e3820e7c67454db572efc3b4b7de4ba259: digest: sha256:3b2d7bab19e80b5f4a1367bae81bfb9e346c02a41b0eddb3b5dad82b88e5cdc8
+latest: digest: sha256:3b2d7bab19e80b5f4a1367bae81bfb9e346c02a41b0eddb3b5dad82b88e5cdc8
+
+7d00e897cb35c9f82eab85665743ad0c25ec335d: digest: sha256:4e3668ca0a510c6b509a0b0555aa70eb2f4626abb2e81bde3f14e09733a77e9d
+latest: digest: sha256:4e3668ca0a510c6b509a0b0555aa70eb2f4626abb2e81bde3f14e09733a77e9d
+```
+
+**Screenshot:** the `build` job of run 47723657756 ("Merge pull request #15 from papap7/test/scan-blocks", run #18): failed in 39s, "Build" passed, "Run Trivy vulnerability scanner" failed after 22s, "Push" skipped, and the run has 1 error annotation.
+
+![build job of run 47723657756: Build passed, Run Trivy vulnerability scanner failed, Push skipped](img/phase3-scan-blocks-push.png)
+
+**What it proves:** the same workflow pushed when the scanned image was clean, failed the scan step with exit code 1 on 22 fixable CRITICALs, and then skipped the push. In each green run, both tags got one digest, so `docker push --all-tags` pushed the single image that was built and scanned on the runner, not a rebuild. The red-run count (22) matches the devbox baseline in 10a with the same flags and Trivy version.
+
+### 10d. Nothing reached GHCR from the red run
+
+**Commands** (on my Mac, from my Claude Code session, 2026-12-07, after run 47724285538; `$T` is an anonymous token as in section 6):
+```
+curl -s -H "Authorization: Bearer $T" https://ghcr.io/v2/papap7/devops-project/tags/list
+curl -sI -H "Authorization: Bearer $T" -H "Accept: application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json" https://ghcr.io/v2/papap7/devops-project/manifests/<tag> | grep -i docker-content-digest
+```
+
+**Output:**
+```
+tags/list: 9 tags; includes 723dc9e3820e7c67454db572efc3b4b7de4ba259 and 7d00e897cb35c9f82eab85665743ad0c25ec335d; no tag starting with d8a0b55
+
+latest                                    sha256:4e3668ca0a510c6b509a0b0555aa70eb2f4626abb2e81bde3f14e09733a77e9d
+723dc9e3820e7c67454db572efc3b4b7de4ba259  sha256:3b2d7bab19e80b5f4a1367bae81bfb9e346c02a41b0eddb3b5dad82b88e5cdc8
+7d00e897cb35c9f82eab85665743ad0c25ec335d  sha256:4e3668ca0a510c6b509a0b0555aa70eb2f4626abb2e81bde3f14e09733a77e9d
+```
+A digest check made between the red run and the merge of PR #16 also showed `latest` at `sha256:3b2d7bab…cdc8`.
+
+**What it proves:** every green run on `main` pushes a tag named after its commit; the red run's commit `d8a0b55` has no tag on GHCR, and `latest` stayed at the first green run's digest until the next green run moved it to `4e3668ca…`. So a failed scan published nothing.
+
+**Limits:** the gate blocks only fixable CRITICALs (`ignore-unfixed: true`), a choice I made so that a CRITICAL with no fix yet does not block every build. Trivy matches package versions against known CVEs, so it cannot find vulnerabilities nobody has reported yet, or bugs in my own code. Because the database changes daily, the same image can pass today and fail later.
