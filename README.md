@@ -4,18 +4,18 @@ A self-directed learning project: a tested Flask app, packaged in Docker, built 
 
 I am building it phase by phase to learn DevOps fundamentals, and I keep notes on everything that breaks in [`docs/incident-log.md`](docs/incident-log.md) (12 entries so far).
 
-## Status (updated December 4, 2026)
+## Status (updated December 8, 2026)
 
 | Phase | What | Status |
 |---|---|---|
 | 1 | Self-configuring server (cloud-init, Docker, UFW, SSH key) | Done ([evidence](docs/evidence/phase1.md)); also verified on AWS EC2 ([evidence](docs/evidence/ec2-raw.txt)) |
 | 2 | Containerize the Flask app | Done ([evidence](docs/evidence/phase2.md)): pytest tests, non-root gunicorn image, runs on the VM with a restart policy, smoke test from my Mac returns 200 |
-| 3 | CI with GitHub Actions (test, build, push to GHCR) | In progress, 6 of 11 items ([evidence](docs/evidence/phase3.md)): pytest gates every PR; after a merge to `main`, an arm64 image is built and pushed to GHCR with the commit SHA and `latest` tags; every action is pinned to a commit SHA and GitHub enforces it |
+| 3 | CI with GitHub Actions (test, build, push to GHCR) | In progress, 7 of 11 items ([evidence](docs/evidence/phase3.md)): pytest gates every PR; after a merge to `main`, an arm64 image is built, scanned with Trivy and pushed to GHCR with the commit SHA and `latest` tags; a fixable CRITICAL vulnerability stops the push; every action is pinned to a commit SHA and GitHub enforces it |
 | 4 | Automated deployment (pull-based, health check, rollback) | Not started |
 | 5 | Infrastructure as code with Terraform | Not started |
 | 6 | Monitoring (Prometheus, Grafana), docs, demo | Not started |
 
-Next in Phase 3: an image scan that fails the build on CRITICAL findings, a status badge, secret scanning (GitHub push protection and a pre-commit scanner), and two break-it experiments (a missing permission, invalid YAML). Phases 4 to 6 have no fixed end date.
+Next in Phase 3: a status badge, secret scanning (GitHub push protection and a pre-commit scanner), and two break-it experiments (a missing permission, invalid YAML). Phases 4 to 6 have no fixed end date.
 
 ## Architecture
 
@@ -24,9 +24,9 @@ Next in Phase 3: an image scan that fails the build on CRITICAL findings, a stat
 - **App:** Flask served by gunicorn in a container (`python:3.15.2-slim`, non-root user), with `/`, `/health` and `/version` endpoints, published as `-p 80:5000 --restart unless-stopped`
 - **CI test gate:** a GitHub Actions workflow runs pytest on every pull request and on `main`; a repository ruleset requires that check before anything merges into `main`
 - **CI build:** after pytest passes on a push to `main`, a second job builds the image natively on GitHub's arm64 runner (`ubuntu-24.04-arm`) and pushes it to GitHub Container Registry as `ghcr.io/papap7/devops-project`, tagged with the full commit SHA and `latest`. The SHA is also baked into the image as the `COMMIT_SHA` environment variable, which `/version` returns. On pull requests the build job is skipped, so unreviewed code never reaches the registry
+- **CI scan:** between build and push, Trivy (`v0.76.0`, set explicitly) scans the image on the runner and fails the job on any CRITICAL vulnerability that has a fix. A failed scan skips the push, and the image that gets pushed is the same one that was scanned
 
 **Planned**
-- **CI scan:** fail the build on CRITICAL image scan findings
 - **CD:** a systemd timer on the VM pulls the new image, health-checks it and rolls back if it fails
 - **IaC:** Terraform (Docker provider) manages the monitoring stack
 - **Monitoring:** Prometheus, Grafana and cAdvisor with one tested alert rule
@@ -49,6 +49,12 @@ I set up a ruleset to block failing pull requests, then opened a PR with a test 
 ## Pinned actions, enforced by GitHub
 
 A version tag such as `v7` can be moved to different code, so every action in the workflow is pinned to a full 40-character commit SHA, with the version in a comment. I checked each SHA against its release tag with the GitHub API, then turned on the repository setting that requires full-SHA pins. To test it, I opened a PR that changed one action to `actions/setup-python@v7`: GitHub refused the action in "Set up job", before any step ran, and the PR stayed blocked. See [Phase 3 evidence](docs/evidence/phase3.md) section 9.
+
+## Image scan: proving it blocks
+
+A scan step that never fails proves nothing, so I tested it in three runs on `main`. First I scanned by hand on the VM to learn how Trivy behaves: it exits 0 by default even when it finds problems, so the gate needs `--exit-code 1`, and `--ignore-unfixed` limits it to vulnerabilities that already have a fix. My own image had no CRITICAL findings. In CI, the first run with the scan passed and pushed. Then a temporary PR pointed the scan at an old `nginx:1.21` image: Trivy found 22 fixable CRITICALs, the step failed and the push was skipped. The revert PR went green again. GHCR has no tag for the red run's commit, and `latest` did not move until the next green run.
+
+Pinning the action did not pin the scanner: the pinned `trivy-action` release downloads Trivy `v0.70.0` by default, a version with published security advisories, so the step sets the Trivy version itself. The limit: Trivy only matches packages against known CVEs, so it cannot catch unreported vulnerabilities or bugs in my own code, and an image that passes today can fail tomorrow when the database updates. See [Phase 3 evidence](docs/evidence/phase3.md) section 10.
 
 ## Docker-published ports bypass UFW
 
@@ -83,7 +89,7 @@ app/                  Flask app: /, /health, /version (Phase 2, done)
 tests/                pytest tests for the app (Phase 2, done)
 Dockerfile            Non-root gunicorn image (Phase 2, done)
 cloud-init.yaml       Phase 1 (done)
-.github/workflows/    ci.yml: pytest on PRs and main; arm64 image build and push to GHCR on main (Phase 3, in progress)
+.github/workflows/    ci.yml: pytest on PRs and main; arm64 image build, Trivy scan and push to GHCR on main (Phase 3, in progress)
 deploy/               Phase 4 (planned)
 terraform/            Phase 5 (planned)
 monitoring/           Phase 6 (planned)
