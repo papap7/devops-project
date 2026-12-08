@@ -1,6 +1,6 @@
 # devops-project
 
-A self-directed learning project: a tested Flask app, packaged in Docker, built by GitHub Actions and deployed automatically to a Linux VM that I provision with code, with monitoring on top.
+A self-directed learning project: a tested Flask app, packaged in Docker, on a Linux server that one cloud-init file sets up. GitHub Actions tests every pull request, and after a merge to main it builds, scans and publishes the image. Automated deployment, Terraform and monitoring are planned (Phases 4 to 6) and not built yet.
 
 I am building it phase by phase to learn DevOps fundamentals, and I keep notes on everything that breaks in [`docs/incident-log.md`](docs/incident-log.md) (12 entries so far).
 
